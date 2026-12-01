@@ -2,9 +2,11 @@
 """Unified AI Agent CLI bridge for Vim (agy, claude, codex, and live Herdr panes)."""
 
 import datetime
+import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -32,13 +34,74 @@ def parse_last_json(stdout: str):
     return None
 
 
+def _format_marks_and_diags(req: dict) -> list:
+    extra = []
+    marks = req.get("marks") or []
+    if isinstance(marks, list) and marks:
+        blocks = []
+        for idx, m in enumerate(marks, 1):
+            if not isinstance(m, dict):
+                continue
+            mf = m.get("file") or "[No Name]"
+            ms = int(m.get("start_line") or m.get("line") or 1)
+            me = int(m.get("end_line") or ms)
+            msym = (m.get("symbol") or "").strip()
+            mcode = (m.get("code") or "").strip()
+            mdiags = m.get("diagnostics") or []
+            loc = f"`{mf}:{ms}-{me}`" if me > ms else f"`{mf}:{ms}`"
+            sym_str = f" (`{msym}`)" if msym else ""
+            b = f"#### 上下文片段 #{idx}：{loc}{sym_str}"
+            if mdiags:
+                b += "\nLSP 诊断告警：\n" + "\n".join(f"- {d}" for d in mdiags[:8])
+            if mcode:
+                b += f"\n```\n{mcode}\n```"
+            blocks.append(b)
+        if blocks:
+            extra.append("以下是用户标记的关键代码上下文（共 %d 处）：\n\n%s" % (len(blocks), "\n\n".join(blocks)))
+
+    diags = req.get("diagnostics") or []
+    if isinstance(diags, list) and diags and not marks:
+        extra.append("当前区域 LSP 诊断报错/警告：\n" + "\n".join(f"- {d}" for d in diags[:10]))
+    return extra
+
+
 def build_initial_prompt(req: dict) -> str:
     kind = (req.get("kind") or "symbol").strip()
     file_path = req.get("file") or ""
     line = req.get("line") or 1
+    start_line = int(req.get("start_line") or line)
+    end_line = int(req.get("end_line") or line)
     symbol = (req.get("symbol") or "").strip()
     code = (req.get("code") or "").strip()
     custom_q = (req.get("question") or "").strip()
+    marks = req.get("marks") or []
+
+    if kind == "plan":
+        goal = custom_q or "全面评估该处代码的潜在缺陷、边界/并发/性能风险，并给出可落地的优化或重构实施方案。"
+        loc_range = f"`{file_path}:{start_line}-{end_line}`" if end_line > start_line else f"`{file_path}:{line}`"
+        target_desc = f"（核心符号 `{symbol}`）" if symbol else ""
+        parts = [
+            "⚠️ 当前处于【第一阶段：方案评估（只读模式）】，请仅检索与分析项目代码，**严禁修改、创建或删除任何文件**！",
+            f"**评估目标**：{goal}",
+        ]
+        if marks:
+            parts.extend(_format_marks_and_diags(req))
+        else:
+            if file_path and file_path != "[No Name]":
+                parts.append(f"当前定位：{loc_range}{target_desc}")
+            parts.extend(_format_marks_and_diags(req))
+            if code:
+                parts.append(f"当前函数/选中代码：\n```\n{code}\n```")
+        parts.append(
+            "请结合项目真实上下游代码（调用方、被调方、数据结构与单测）检索确认，用 Markdown 输出结构化评估报告：\n"
+            "1. **### 1. 现状与上下游影响面**：梳理当前逻辑、上游调用链、接口/数据契约及潜在风险点。\n"
+            "2. **### 2. 候选评估方案**：给出清晰的改造方案（若存在多种可行路径请对比优劣并标明**推荐方案**；若路径唯一则直接给出最优设计）。\n"
+            "3. **### 3. 分步实施清单（涉及的代码位置）**：按实施顺序列出所有需要新增或修改的文件与行号，格式严格使用：\n"
+            "   - `相对路径/文件名:行号` — 具体修改内容与关键函数名\n"
+            "4. **### 4. 验证方式**：实施后应运行哪些测试或检查命令验证。\n"
+            "5. 在末尾添加 `### 下一步建议`，列出 2~4 条编号选项（`1. ...`、`2. ...`），方便用户确认细节或选择具体方案分支。"
+        )
+        return "\n\n".join(parts)
 
     if kind == "qa":
         parts = [
@@ -47,7 +110,9 @@ def build_initial_prompt(req: dict) -> str:
         ]
         if file_path and file_path != "[No Name]":
             parts.append(f"（当前光标位于 `{file_path}:{line}`，仅供参考，请以全项目代码为准。）")
-        if code:
+        if marks:
+            parts.extend(_format_marks_and_diags(req))
+        elif code:
             parts.append(f"用户同时附带了如下代码片段：\n```\n{code}\n```")
         parts.append(
             "请按以下结构用 Markdown 清晰作答：\n"
@@ -65,8 +130,12 @@ def build_initial_prompt(req: dict) -> str:
     parts = [
         f"请结合当前项目代码，深入分析 {loc_desc} 中的 {target_desc}。",
     ]
-    if code:
-        parts.append(f"相关代码片段如下：\n```\n{code}\n```")
+    if marks:
+        parts.extend(_format_marks_and_diags(req))
+    else:
+        parts.extend(_format_marks_and_diags(req))
+        if code:
+            parts.append(f"相关代码片段如下：\n```\n{code}\n```")
 
     if custom_q:
         parts.append(f"具体问题：{custom_q}")
@@ -699,26 +768,15 @@ def _write_sys_clip(data: bytes) -> bool:
     return False
 
 
-def send_ref_to_agent(target_id: str, full_file: str, start_line: int, end_line: int, agent_cwd: str = "") -> dict:
-    path_str = full_file
-    if agent_cwd and os.path.isabs(full_file):
-        try:
-            rel = os.path.relpath(full_file, agent_cwd)
-            if not rel.startswith(".."):
-                path_str = rel
-        except ValueError:
-            pass
-
-    s_ln = max(1, int(start_line))
-    e_ln = max(s_ln, int(end_line))
-    loc = f"@{path_str}:{s_ln}-{e_ln}" if e_ln > s_ln else f"@{path_str}:{s_ln}"
-    payload = loc + " "
+def send_payload_to_agent(target_id: str, payload: str) -> dict:
+    if not payload.endswith(" "):
+        payload = payload + " "
 
     if target_id.startswith("herdr:"):
         pid = target_id.split(":", 1)[1]
         _herdr_tui_rpc("pane.focus", {"pane_id": pid})
         _herdr_tui_rpc("pane.send_input", {"pane_id": pid, "text": payload})
-        return {"ok": True, "ref": loc, "target": target_id, "pasted": True}
+        return {"ok": True, "ref": payload.strip(), "target": target_id, "pasted": True}
 
     addr = target_id.split(":", 1)[1] if ":" in target_id else target_id
     saved_clip = _read_sys_clip()
@@ -754,7 +812,48 @@ def send_ref_to_agent(target_id: str, full_file: str, start_line: int, end_line:
         except Exception:
             pass
 
-    return {"ok": True, "ref": loc, "target": target_id, "pasted": pasted}
+    return {"ok": True, "ref": payload.strip(), "target": target_id, "pasted": pasted}
+
+
+def send_ref_to_agent(target_id: str, full_file: str, start_line: int, end_line: int, agent_cwd: str = "") -> dict:
+    path_str = full_file
+    if agent_cwd and os.path.isabs(full_file):
+        try:
+            rel = os.path.relpath(full_file, agent_cwd)
+            if not rel.startswith(".."):
+                path_str = rel
+        except ValueError:
+            pass
+
+    s_ln = max(1, int(start_line))
+    e_ln = max(s_ln, int(end_line))
+    loc = f"@{path_str}:{s_ln}-{e_ln}" if e_ln > s_ln else f"@{path_str}:{s_ln}"
+    return send_payload_to_agent(target_id, loc)
+
+
+def send_multi_refs_to_agent(target_id: str, items: list, agent_cwd: str = "", suffix: str = "") -> dict:
+    tokens = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        f_full = it.get("full_file") or it.get("file") or ""
+        if not f_full:
+            continue
+        p_str = f_full
+        if agent_cwd and os.path.isabs(f_full):
+            try:
+                rel = os.path.relpath(f_full, agent_cwd)
+                if not rel.startswith(".."):
+                    p_str = rel
+            except ValueError:
+                pass
+        s_ln = max(1, int(it.get("start_line") or it.get("line") or 1))
+        e_ln = max(s_ln, int(it.get("end_line") or s_ln))
+        tokens.append(f"@{p_str}:{s_ln}-{e_ln}" if e_ln > s_ln else f"@{p_str}:{s_ln}")
+    payload = " ".join(tokens)
+    if suffix:
+        payload = (payload + " " + suffix).strip()
+    return send_payload_to_agent(target_id, payload)
 
 
 def list_projects(recent_file: str = "", cur_cwd: str = "") -> list:
@@ -911,6 +1010,252 @@ def _merge_code_refs(old_refs: list, new_refs: list) -> list:
     return merged[:80]
 
 
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+def _git_status_entries(cwd: str) -> dict:
+    """Return {'modified': set, 'deleted': set, 'untracked': set, 'is_git': bool}."""
+    res = {"modified": set(), "deleted": set(), "untracked": set(), "is_git": False}
+    try:
+        r = subprocess.run(
+            ["git", "-C", cwd, "status", "--porcelain", "-z", "-uall"],
+            capture_output=True,
+            timeout=5,
+        )
+        if r.returncode != 0:
+            return res
+        res["is_git"] = True
+    except Exception:
+        return res
+
+    parts = r.stdout.split(b"\x00")
+    i = 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        xy = entry[:2].decode("ascii", errors="replace")
+        rel = entry[3:].decode("utf-8", errors="replace")
+        if xy[0] in ("R", "C") and i < len(parts):
+            i += 1
+        if rel == STORE_DIR_NAME or rel.startswith(STORE_DIR_NAME + "/"):
+            continue
+        full = os.path.join(cwd, rel)
+        if xy == "??":
+            if os.path.isfile(full) or os.path.islink(full):
+                res["untracked"].add(rel)
+        elif not os.path.exists(full):
+            res["deleted"].add(rel)
+        else:
+            res["modified"].add(rel)
+    return res
+
+
+def create_workspace_snapshot(cwd: str) -> str:
+    st = _git_status_entries(cwd)
+    if not st["is_git"]:
+        return ""
+    store_dir = ensure_store_dir(cwd)
+    snap_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+    snap_dir = os.path.join(store_dir, "snapshots", snap_id)
+    files_dir = os.path.join(snap_dir, "files")
+    os.makedirs(files_dir, exist_ok=True)
+
+    head = ""
+    try:
+        head = subprocess.check_output(
+            ["git", "-C", cwd, "rev-parse", "--verify", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        ).strip()
+    except Exception:
+        pass
+
+    hashes = {}
+    for rel in sorted(st["modified"] | st["untracked"]):
+        src = os.path.join(cwd, rel)
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(files_dir, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        hashes[rel] = _file_sha256(src)
+
+    meta = {
+        "id": snap_id,
+        "created_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "head": head,
+        "modified": sorted(st["modified"]),
+        "deleted": sorted(st["deleted"]),
+        "untracked": sorted(st["untracked"]),
+        "hashes": hashes,
+    }
+    with open(os.path.join(snap_dir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=2)
+    return snap_id
+
+
+def diff_since_snapshot(cwd: str, snap_id: str) -> list:
+    if not snap_id:
+        return []
+    meta_path = os.path.join(cwd, STORE_DIR_NAME, "snapshots", snap_id, "meta.json")
+    if not os.path.isfile(meta_path):
+        return []
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            meta = json.load(f)
+    except Exception:
+        return []
+
+    pre_hashes = meta.get("hashes") or {}
+    pre_deleted = set(meta.get("deleted") or [])
+    cur = _git_status_entries(cwd)
+    if not cur["is_git"]:
+        return []
+
+    changed_files = []
+    for rel in sorted(cur["modified"] | cur["untracked"]):
+        full = os.path.join(cwd, rel)
+        if not os.path.isfile(full):
+            continue
+        cur_hash = _file_sha256(full)
+        if pre_hashes.get(rel) != cur_hash:
+            changed_files.append(rel)
+
+    refs = []
+    for rel in changed_files:
+        lnum = 1
+        try:
+            diff_out = subprocess.check_output(
+                ["git", "-C", cwd, "diff", "-U0", "HEAD", "--", rel],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            m = re.search(r"^@@ -\d+(?:,\d+)? \+(\d+)", diff_out, re.M)
+            if m:
+                lnum = max(1, int(m.group(1)))
+        except Exception:
+            pass
+        tag = "新增文件" if rel in cur["untracked"] and rel not in pre_hashes else "本次实施修改"
+        refs.append({"file": rel, "line": lnum, "desc": f"🛠️ {tag}"})
+    return refs
+
+
+def restore_workspace_snapshot(cwd: str, record_id: str = "", snap_id: str = "") -> dict:
+    store_dir = os.path.join(cwd, STORE_DIR_NAME)
+    records = load_index(cwd)
+    target_rec = None
+    if record_id:
+        for rec in records:
+            if rec.get("id") == record_id:
+                target_rec = rec
+                if not snap_id:
+                    snaps = rec.get("snapshots") or []
+                    snap_id = snaps[-1] if snaps else (rec.get("last_snapshot") or "")
+                break
+
+    if not snap_id:
+        return {"ok": False, "error": "当前记录没有可回滚的实施前快照"}
+
+    snap_dir = os.path.join(store_dir, "snapshots", snap_id)
+    meta_path = os.path.join(snap_dir, "meta.json")
+    files_dir = os.path.join(snap_dir, "files")
+    if not os.path.isfile(meta_path):
+        return {"ok": False, "error": f"快照不存在: {snap_id}"}
+
+    with open(meta_path, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+
+    cur = _git_status_entries(cwd)
+    if not cur["is_git"]:
+        return {"ok": False, "error": "当前目录不是 Git 仓库，无法回滚快照"}
+
+    pre_mod = set(meta.get("modified") or [])
+    pre_del = set(meta.get("deleted") or [])
+    pre_unt = set(meta.get("untracked") or [])
+    pre_hashes = meta.get("hashes") or {}
+    head = meta.get("head") or "HEAD"
+
+    reverted = []
+
+    # 1. Delete newly created untracked files
+    for rel in sorted(cur["untracked"] - pre_unt):
+        full = os.path.join(cwd, rel)
+        try:
+            if os.path.isfile(full) or os.path.islink(full):
+                os.unlink(full)
+                reverted.append(rel)
+        except OSError:
+            pass
+
+    # 2. Restore tracked files modified or deleted during AI execution
+    touched_tracked = (cur["modified"] | cur["deleted"] | pre_mod | pre_del) - cur["untracked"]
+    for rel in sorted(touched_tracked):
+        full = os.path.join(cwd, rel)
+        if rel in pre_del:
+            if os.path.exists(full):
+                try:
+                    os.unlink(full)
+                    reverted.append(rel)
+                except OSError:
+                    pass
+        elif rel in pre_mod:
+            cur_hash = _file_sha256(full) if os.path.isfile(full) else ""
+            if cur_hash != pre_hashes.get(rel):
+                bak = os.path.join(files_dir, rel)
+                if os.path.isfile(bak):
+                    os.makedirs(os.path.dirname(full), exist_ok=True)
+                    shutil.copy2(bak, full)
+                    reverted.append(rel)
+        else:
+            subprocess.run(
+                ["git", "-C", cwd, "checkout", head, "--", rel],
+                capture_output=True,
+                timeout=5,
+            )
+            reverted.append(rel)
+
+    # 3. Restore any pre-existing untracked files that AI modified or removed
+    for rel in sorted(pre_unt):
+        full = os.path.join(cwd, rel)
+        cur_hash = _file_sha256(full) if os.path.isfile(full) else ""
+        if cur_hash != pre_hashes.get(rel):
+            bak = os.path.join(files_dir, rel)
+            if os.path.isfile(bak):
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                shutil.copy2(bak, full)
+                reverted.append(rel)
+
+    if target_rec is not None:
+        snaps = target_rec.get("snapshots") or []
+        if snap_id in snaps:
+            snaps.remove(snap_id)
+        target_rec["snapshots"] = snaps
+        target_rec["last_snapshot"] = snaps[-1] if snaps else ""
+        md_path = os.path.join(store_dir, target_rec.get("md_rel", ""))
+        if os.path.isfile(md_path):
+            now_s = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with open(md_path, "a", encoding="utf-8") as f:
+                f.write(f"\n\n> ⏪ **已回滚实施快照 `{snap_id}`**（{now_s}，恢复 {len(reverted)} 个文件）\n")
+        save_index(cwd, records)
+
+    return {"ok": True, "snap_id": snap_id, "reverted": reverted}
+
+
 def persist_diagnosis(req: dict, res: dict) -> tuple:
     cwd = req.get("cwd") or os.getcwd()
     if not os.path.isdir(cwd):
@@ -922,6 +1267,8 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
     now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
     record_id = (req.get("record_id") or "").strip()
+    action = (req.get("action") or "").strip()
+    snap_id = (res.get("snapshot_id") or "").strip()
     options = res.get("options") or []
     code_refs = res.get("code_refs") or []
     answer = (res.get("answer") or "").strip()
@@ -934,14 +1281,24 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
                 md_path = os.path.join(store_dir, rec.get("md_rel", ""))
                 turn = int(rec.get("turns") or 0) + 1
                 q = (req.get("question") or "").strip()
-                append_md = f"\n\n---\n\n### 追问 #{turn}：{q}\n\n{answer}{refs_block}{opt_block}\n"
+                if action == "execute":
+                    note_str = f"（备注：{q}）" if q else ""
+                    snap_hint = f"\n> 🛡️ 已创建实施前安全快照 `{snap_id}`（不满意可按 `u` 一键无损回滚）\n" if snap_id else ""
+                    append_md = f"\n\n---\n\n### 🚀 方案实施 #{turn}{note_str}\n{snap_hint}\n{answer}{refs_block}{opt_block}\n"
+                else:
+                    append_md = f"\n\n---\n\n### 追问 #{turn}：{q}\n\n{answer}{refs_block}{opt_block}\n"
                 if os.path.isfile(md_path):
                     with open(md_path, "a", encoding="utf-8") as f:
                         f.write(append_md)
                 rec["updated_at"] = now_str
                 rec["turns"] = turn
                 rec["options"] = options
-                rec["code_refs"] = _merge_code_refs(rec.get("code_refs") or [], code_refs)
+                rec["code_refs"] = _merge_code_refs(code_refs, rec.get("code_refs") or []) if action == "execute" else _merge_code_refs(rec.get("code_refs") or [], code_refs)
+                if snap_id:
+                    snaps = rec.get("snapshots") or []
+                    snaps.append(snap_id)
+                    rec["snapshots"] = snaps
+                    rec["last_snapshot"] = snap_id
                 if res.get("session_id"):
                     rec["session_id"] = res["session_id"]
                 save_index(cwd, records)
@@ -955,6 +1312,8 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
     if kind == "qa" and question:
         symbol = question[:40]
         file_rel = "[项目问答]"
+    elif kind == "plan":
+        symbol = (question[:36] if question else f"评估_{symbol}")
     agent = res.get("agent") or req.get("agent") or "agy"
     ts_slug = now_dt.strftime("%Y%m%d_%H%M%S")
     short_uid = uuid.uuid4().hex[:4]
@@ -965,7 +1324,12 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
     )
     md_path = os.path.join(store_dir, md_rel)
 
-    if kind == "qa":
+    if kind == "plan":
+        goal_txt = question or "代码风险与优化方案评估"
+        title_line = f"# AI 方案评估：{goal_txt}\n"
+        meta_line = f"- **Agent**: `{agent}`  |  **锚点**: `{file_rel}:{line}`  |  **时间**: `{now_str}`\n"
+        sec_heading = "### 评估报告（只读阶段 · 确认后按 `x` 直接实施 或 `s` 投递 Herdr 窗口）\n\n"
+    elif kind == "qa":
         title_line = f"# AI 项目问答：{question or symbol}\n"
         meta_line = f"- **Agent**: `{agent}`  |  **项目**: `{cwd}`  |  **时间**: `{now_str}`\n"
         sec_heading = "### 总结与涉及代码\n\n"
@@ -977,7 +1341,7 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
     header_md = (
         f"{title_line}"
         f"{meta_line}"
-        f"- **快捷键**: `f` 选择并跳转代码位置  |  `1`~`9` 直选快捷项  |  `o` 弹窗单选/多选  |  `a`/`<Space>ar` 自由追问  |  `R` 重新提问  |  `Enter`/`gf` 跳转文件或选项  |  `q` 关闭 Tab\n\n"
+        f"- **快捷键**: `x` 后台实施  |  `s` 发给 Herdr 实施  |  `u` 回滚实施  |  `f` 选代码跳转  |  `1`~`9`/`o` 选建议  |  `a` 追问微调  |  `r` 重评  |  `q` 关闭\n\n"
         f"---\n\n"
         f"{sec_heading}"
         f"{answer}{refs_block}{opt_block}\n"
@@ -998,6 +1362,8 @@ def persist_diagnosis(req: dict, res: dict) -> tuple:
         "session_id": res.get("session_id") or "",
         "options": options,
         "code_refs": code_refs,
+        "snapshots": [],
+        "last_snapshot": "",
         "turns": 0,
         "md_rel": md_rel,
     }
@@ -1075,6 +1441,40 @@ def _dispatch_agent(agent: str, req: dict, prompt: str) -> dict:
     return {"ok": False, "agent": agent, "error": f"Unknown agent: {agent}"}
 
 
+def build_execute_prompt(req: dict, include_history: bool = False) -> str:
+    cwd = req.get("cwd") or os.getcwd()
+    record_id = (req.get("record_id") or "").strip()
+    note = (req.get("question") or "").strip()
+
+    hist_prefix = ""
+    if include_history and record_id:
+        rec_res = get_record(cwd, record_id)
+        if rec_res.get("ok"):
+            md_path = rec_res["record"].get("md_path") or ""
+            if os.path.isfile(md_path):
+                try:
+                    with open(md_path, "r", encoding="utf-8", errors="replace") as f:
+                        hist_md = f.read().strip()
+                    if len(hist_md) > 8000:
+                        hist_md = "...(前略)...\n" + hist_md[-8000:]
+                    hist_prefix = f"以下是已评估确认的方案记录：\n\n{hist_md}\n\n---\n\n"
+                except OSError:
+                    pass
+
+    note_line = f"\n补充实施要求：{note}\n" if note else "\n（若评估中有多个候选方案且未另行指定，请采用推荐方案实施。）\n"
+    return (
+        f"{hist_prefix}"
+        "现在进入【第二阶段：代码实施】。请严格按照上述已评估的方案直接修改项目文件。"
+        f"{note_line}"
+        "实施要求：\n"
+        "1. 保持最小必要改动，遵循项目现有代码风格与错误处理规范。\n"
+        "2. 修改完成后，如有快速语法检查或相关单元测试请直接运行验证。\n"
+        "3. 最后用 Markdown 简要汇报：\n"
+        "   - **实施结果与验证情况**\n"
+        "   - **### 涉及的代码位置**：逐条列出本次实际新增或修改的 `相对路径/文件名:行号` — 具体改动说明。"
+    )
+
+
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "--list-windows":
         self_addr = sys.argv[2] if len(sys.argv) >= 3 else (os.environ.get("HC_TERMINAL_ID") or "")
@@ -1091,6 +1491,29 @@ def main():
             sys.argv[6] if len(sys.argv) >= 7 else "",
         )
         print(json.dumps(res, ensure_ascii=False))
+        return
+
+    if len(sys.argv) >= 3 and sys.argv[1] == "--send-multi":
+        with open(sys.argv[2], "r", encoding="utf-8") as f:
+            mreq = json.load(f)
+        try:
+            os.unlink(sys.argv[2])
+        except OSError:
+            pass
+        res = send_multi_refs_to_agent(
+            mreq.get("target_id") or "",
+            mreq.get("items") or [],
+            mreq.get("agent_cwd") or "",
+            mreq.get("suffix") or "",
+        )
+        print(json.dumps(res, ensure_ascii=False))
+        return
+
+    if len(sys.argv) >= 3 and sys.argv[1] == "--restore-snapshot":
+        cwd = sys.argv[2]
+        rec_id = sys.argv[3] if len(sys.argv) >= 4 else ""
+        snap_id = sys.argv[4] if len(sys.argv) >= 5 else ""
+        print(json.dumps(restore_workspace_snapshot(cwd, rec_id, snap_id), ensure_ascii=False))
         return
 
     if len(sys.argv) >= 2 and sys.argv[1] == "--list-projects":
@@ -1119,12 +1542,25 @@ def main():
     with open(req_path, "r", encoding="utf-8") as f:
         req = json.load(f)
 
+    cwd = req.get("cwd") or os.getcwd()
     agent = (req.get("agent") or "agy").strip()
+    action = (req.get("action") or "").strip()
     has_session = bool((req.get("session_id") or "").strip())
     has_record = bool((req.get("record_id") or "").strip())
     has_question = bool((req.get("question") or "").strip())
 
-    if has_question and has_session:
+    snap_id = ""
+    if action == "execute":
+        snap_id = create_workspace_snapshot(cwd)
+        if has_session:
+            res = _dispatch_agent(agent, req, build_execute_prompt(req, include_history=False))
+            if not res.get("ok") and not agent.startswith("hc:"):
+                fallback_req = dict(req)
+                fallback_req["session_id"] = ""
+                res = _dispatch_agent(agent, fallback_req, build_execute_prompt(req, include_history=True))
+        else:
+            res = _dispatch_agent(agent, req, build_execute_prompt(req, include_history=True))
+    elif has_question and has_session:
         res = _dispatch_agent(agent, req, req["question"].strip())
         # Fallback if the cached CLI session expired or was cleaned up locally
         if not res.get("ok") and not agent.startswith("hc:"):
@@ -1138,7 +1574,14 @@ def main():
 
     if res.get("ok"):
         res["options"] = extract_options(res.get("answer") or "", res.get("suggestions"))
-        res["code_refs"] = extract_code_refs(res.get("answer") or "", req.get("cwd") or os.getcwd())
+        extracted_refs = extract_code_refs(res.get("answer") or "", cwd)
+        if action == "execute" and snap_id:
+            res["snapshot_id"] = snap_id
+            diff_refs = diff_since_snapshot(cwd, snap_id)
+            res["changed_refs"] = diff_refs
+            res["code_refs"] = _merge_code_refs(diff_refs, extracted_refs)
+        else:
+            res["code_refs"] = extracted_refs
         try:
             rec_id, md_path = persist_diagnosis(req, res)
             res["record_id"] = rec_id

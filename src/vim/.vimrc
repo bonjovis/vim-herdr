@@ -9,9 +9,10 @@
 " ---------- 基础 ----------
 set nocompatible
 
-" Leader 键：空格。单独按空格作右移时会等待 timeoutlen（400ms），可自行调整
+" Leader 键：空格（按 <Space> 零延迟弹出分级命令菜单，既可连续盲打也可 j/k/鼠标点选）
 let mapleader = " "
-set timeoutlen=400
+set timeout timeoutlen=2000
+set ttimeout ttimeoutlen=50
 
 filetype plugin indent on
 syntax enable
@@ -131,24 +132,13 @@ function! s:on_lsp_buffer_enabled() abort
   endif
 
   nmap <buffer> gd          <plug>(lsp-definition)
-  nmap <buffer> gD          <plug>(lsp-declaration)
   nmap <buffer> gr          :<C-u>call <SID>lsp_fzf_location('references', 'References (调用路径)')<CR>
   nmap <buffer> gi          :<C-u>call <SID>lsp_fzf_location('implementation', 'Implementations (具体实现)')<CR>
   nmap <buffer> gy          <plug>(lsp-type-definition)
-  nmap <buffer> K           <plug>(lsp-hover)
+  nmap <buffer> gh          <plug>(lsp-hover)
   nmap <buffer> <C-k>       <plug>(lsp-hover)
-  nmap <buffer> <leader>ci  :<C-u>call <SID>lsp_fzf_call_hierarchy('incoming')<CR>
-  nmap <buffer> <leader>cg  :<C-u>call <SID>lsp_fzf_call_hierarchy('outgoing')<CR>
-  nmap <buffer> <leader>ct  :<C-u>LspAddTreeCallHierarchyIncoming<CR>
-  nmap <buffer> <leader>rn  <plug>(lsp-rename)
-  nmap <buffer> <leader>ca  <plug>(lsp-code-action)
-  nmap <buffer> <leader>d   <plug>(lsp-document-symbol)
-  nmap <buffer> <leader>s   <plug>(lsp-workspace-symbol)
-  nmap <buffer> <leader>lf  <plug>(lsp-document-format)
   nmap <buffer> ]g          <plug>(lsp-next-diagnostic)
   nmap <buffer> [g          <plug>(lsp-previous-diagnostic)
-  nmap <buffer> <leader>pd  <plug>(lsp-peek-definition)
-  nmap <buffer> <leader>pr  <plug>(lsp-peek-references)
 endfunction
 
 " ============================================================
@@ -581,18 +571,7 @@ function! s:switch_project() abort
   call fzf#run(fzf#wrap('switch_project', l:spec, 0))
 endfunction
 
-nnoremap <silent> <leader>ff :Files<CR>
-nnoremap <silent> <leader>fp :call <SID>switch_project()<CR>
-nnoremap <silent> <leader>fg :call <SID>rg_project()<CR>
-vnoremap <silent> <leader>fg :<C-u>call <SID>rg_visual()<CR>
-nnoremap <silent> <leader>fb :Buffers<CR>
-nnoremap <silent> <leader>fh :History<CR>
-nnoremap <silent> <leader>fl :Lines<CR>
-nnoremap <silent> <leader>ft :BTags<CR>
-nnoremap <silent> <leader>fT :Tags<CR>
-nnoremap <silent> <leader>fw :Windows<CR>
-
-" 用 ripgrep 作为 :grep 后端
+" 用 ripgrep 作为 :grep 后端（搜索快捷键统一由下方 <Space>f 菜单接管）
 set grepprg=rg\ --vimgrep\ --smart-case\ --hidden\ --glob\ !.git/*
 set grepformat=%f:%l:%c:%m
 
@@ -624,10 +603,8 @@ nnoremap <silent> <F8> :TagbarToggle<CR>
 let g:fern#drawer_width = 30
 let g:fern#default_hidden = 0
 
-" F9 开关文件树（以当前工作目录为根）
+" F9 开关文件树（以当前工作目录为根；<Space>e 定位当前文件由下方总菜单接管）
 nnoremap <silent> <F9> :Fern . -drawer -toggle<CR>
-" 在当前文件所在目录打开文件树，并定位/展开到当前文件
-nnoremap <silent> <leader>e :Fern %:h -drawer -reveal=%<CR>
 
 " ============================================================
 "  vim-sneak —— 两键跳到屏幕任意位置
@@ -640,9 +617,6 @@ let g:sneak#label = 1
 let g:gitgutter_map_keys = 0
 nmap ]c <Plug>(GitGutterNextHunk)
 nmap [c <Plug>(GitGutterPrevHunk)
-nmap <leader>hp <Plug>(GitGutterPreviewHunk)
-nmap <leader>hu <Plug>(GitGutterUndoHunk)
-nmap <leader>hs <Plug>(GitGutterStageHunk)
 
 function! s:git_open_commit(root, file_rel, line) abort
   let l:hash = matchstr(a:line, '^\S\+')
@@ -785,20 +759,9 @@ function! s:git_blame_line() abort
     \ })
 endfunction
 
-nnoremap <silent> <leader>gc :call <SID>git_file_commits()<CR>
-nnoremap <silent> <leader>gb :call <SID>git_blame_line()<CR>
-
 " ============================================================
-"  杂项
+"  杂项与统一 <Space> 分级快捷键提示菜单（Which-Key 浮动导航）
 " ============================================================
-" 快速保存
-nnoremap <leader>w :w<CR>
-nnoremap <leader>q :q<CR>
-
-" 打开 quickfix（grep / 引用结果都进这里）
-nnoremap <leader>co :copen<CR>
-nnoremap <leader>cc :cclose<CR>
-
 " 个人快捷键速查帮助与 README 查看命令
 function! s:open_readme() abort
   for l:cand in ['~/.vim/README.md']
@@ -816,32 +779,357 @@ endfunction
 command! Keys   help myvim
 command! MyHelp help myvim
 command! Readme call <SID>open_readme()
-nnoremap <silent> <leader>? :help myvim<CR>
 
 augroup vim_help_q_close
   autocmd!
   autocmd FileType help nnoremap <buffer> <silent> q :close<CR>
 augroup END
 
-" ============================================================
-"  AI Agent 代码分析与追问 (agy / claude / codex / Herdr 窗口)
-" ============================================================
 let g:herdr_ai_default_agent = 'agy'
-nnoremap <silent> <leader>ai :call herdr_ai#ask('n', 1)<CR>
-xnoremap <silent> <leader>ai :<C-u>call herdr_ai#ask('v', 1)<CR>
-nnoremap <silent> <leader>aa :call herdr_ai#ask('n', 0)<CR>
-xnoremap <silent> <leader>aa :<C-u>call herdr_ai#ask('v', 0)<CR>
-nnoremap <silent> <leader>aq :call herdr_ai#ask_question('n', 0)<CR>
-xnoremap <silent> <leader>aq :<C-u>call herdr_ai#ask_question('v', 0)<CR>
-nnoremap <silent> <leader>aQ :call herdr_ai#ask_question('n', 1)<CR>
-xnoremap <silent> <leader>aQ :<C-u>call herdr_ai#ask_question('v', 1)<CR>
-nnoremap <silent> <leader>as :call herdr_ai#send_to_agent('n', 0)<CR>
-xnoremap <silent> <leader>as :<C-u>call herdr_ai#send_to_agent('v', 0)<CR>
-nnoremap <silent> <leader>aS :call herdr_ai#send_to_agent('n', 1)<CR>
-xnoremap <silent> <leader>aS :<C-u>call herdr_ai#send_to_agent('v', 1)<CR>
-nnoremap <silent> <leader>ah :call herdr_ai#browse_history()<CR>
+command! -nargs=* AIPlan call herdr_ai#plan('n', 0, <q-args>)
 command! -nargs=* AIAsk call herdr_ai#ask_question('n', 0, <q-args>)
+command! AIMarks call herdr_ai#manage_marks()
+command! AIClearMarks call herdr_ai#clear_marks()
 command! AIHistory call herdr_ai#browse_history()
+
+function! s:run_lsp_cmd(cmd) abort
+  if exists(':' . a:cmd)
+    execute a:cmd
+  else
+    echohl WarningMsg | echom '当前窗口未启用对应的 LSP 能力: ' . a:cmd | echohl None
+  endif
+endfunction
+
+function! s:run_lsp_plug(plug_seq) abort
+  if !empty(get(b:, 'lsp_buffer_enabled', 0)) || exists(':LspDeclaration')
+    execute "normal \<Plug>(" . a:plug_seq . ")"
+  else
+    echohl WarningMsg | echom '当前文件未连接 LSP Server' | echohl None
+  endif
+endfunction
+
+function! s:exit_visual_and(Fn) abort
+  if mode() =~# "[vV\<C-v>]"
+    silent execute "normal! \<Esc>"
+  endif
+  call a:Fn()
+endfunction
+
+function! s:key_menu_filter(entries, back_fn, winid, key) abort
+  if a:key ==# "\<LeftMouse>"
+    let l:pos = getmousepos()
+    let l:p = popup_getpos(a:winid)
+    let l:vis_row = l:pos.screenrow - l:p.core_line + 1
+    let l:row = get(l:p, 'firstline', 1) - 1 + l:vis_row
+    if l:pos.screencol >= l:p.col && l:pos.screencol < l:p.col + l:p.width
+          \ && l:vis_row >= 1 && l:vis_row <= l:p.core_height
+          \ && l:row >= 1 && l:row <= len(a:entries)
+      if !empty(get(a:entries[l:row - 1], 'key', ''))
+        call popup_close(a:winid, l:row)
+      endif
+    else
+      call popup_close(a:winid, -1)
+    endif
+    return 1
+  elseif a:key ==# "\<Esc>" || a:key ==# "\<C-c>" || a:key ==# ' '
+    call popup_close(a:winid, -1)
+    return 1
+  elseif (a:key ==# "\<BS>" || a:key ==# "\<C-h>" || a:key ==# "\<Left>") && type(a:back_fn) == v:t_func
+    call popup_close(a:winid, -2)
+    return 1
+  endif
+
+  for l:idx in range(len(a:entries))
+    let l:hk = get(a:entries[l:idx], 'key', '')
+    let l:alt = get(a:entries[l:idx], 'alt', '')
+    if (!empty(l:hk) && a:key ==# l:hk) || (!empty(l:alt) && a:key ==# l:alt)
+      call popup_close(a:winid, l:idx + 1)
+      return 1
+    endif
+  endfor
+
+  return popup_filter_menu(a:winid, a:key)
+endfunction
+
+function! s:key_menu_cb(entries, back_fn, id, result) abort
+  if a:result == -2 && type(a:back_fn) == v:t_func
+    call a:back_fn()
+    return
+  endif
+  if a:result < 1 || a:result > len(a:entries)
+    return
+  endif
+  let l:item = a:entries[a:result - 1]
+  let l:Fn = get(l:item, 'fn', v:null)
+  if type(l:Fn) != v:t_func
+    return
+  endif
+  " 打开二级子菜单时同步立即弹出（零闪烁且不丢快速连按的下一个键）；执行动作时用 timer_start 确保弹窗已销毁
+  if get(l:item, 'sub', 0)
+    call l:Fn()
+  else
+    call timer_start(0, {-> l:Fn()})
+  endif
+endfunction
+
+function! s:open_key_menu(title, entries, ...) abort
+  let l:Back_fn = a:0 >= 1 ? a:1 : v:null
+  let l:labels = map(copy(a:entries), 'v:val.label')
+  call popup_menu(l:labels, {
+    \ 'title': a:title,
+    \ 'line': 'cursor+1',
+    \ 'col': 'cursor',
+    \ 'pos': 'topleft',
+    \ 'border': [],
+    \ 'padding': [0, 2, 0, 2],
+    \ 'highlight': 'Pmenu',
+    \ 'filter': function('s:key_menu_filter', [a:entries, l:Back_fn]),
+    \ 'callback': function('s:key_menu_cb', [a:entries, l:Back_fn]),
+    \ })
+endfunction
+
+function! s:space_menu_find(mode) abort
+  let l:m = a:mode
+  let l:Back = {-> s:space_menu_root(l:m)}
+  let l:entries = [
+    \ {'key': 'f', 'label': '[f] 按文件名搜索        (:Files)       <Space>ff', 'fn': {-> s:exit_visual_and({-> execute('Files')})}},
+    \ {'key': 'p', 'label': '[p] 切换项目仓库        (最近置顶)     <Space>fp', 'fn': {-> s:exit_visual_and({-> s:switch_project()})}},
+    \ {'key': 'g', 'label': '[g] 全项目全文搜索      (ripgrep)      <Space>fg', 'fn': (l:m ==# 'v' ? {-> s:rg_visual()} : {-> s:rg_project()})},
+    \ {'key': 'b', 'label': '[b] 已打开 Buffer 列表  (:Buffers)     <Space>fb', 'fn': {-> s:exit_visual_and({-> execute('Buffers')})}},
+    \ {'key': 'h', 'label': '[h] 最近打开的文件历史  (:History)     <Space>fh', 'fn': {-> s:exit_visual_and({-> execute('History')})}},
+    \ {'key': 'l', 'label': '[l] 当前文件内行搜索    (:Lines)       <Space>fl', 'fn': {-> s:exit_visual_and({-> execute('Lines')})}},
+    \ {'key': 't', 'label': '[t] 当前文件符号 (tags) (:BTags)       <Space>ft', 'fn': {-> s:exit_visual_and({-> execute('BTags')})}},
+    \ {'key': 's', 'label': '[s] 全项目符号 (tags)   (:Tags)        <Space>fs', 'fn': {-> s:exit_visual_and({-> execute('Tags')})}},
+    \ {'key': 'w', 'label': '[w] 当前窗口列表        (:Windows)     <Space>fw', 'fn': {-> s:exit_visual_and({-> execute('Windows')})}},
+    \ ]
+  call s:open_key_menu(' 🔍 搜索与项目 [<Space>f]（按字母直达 | Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_git(mode) abort
+  let l:m = a:mode
+  let l:Back = {-> s:space_menu_root(l:m)}
+  let l:entries = [
+    \ {'key': 'c', 'label': '[c] 当前文件提交历史    (FZF diff)     <Space>gc', 'fn': {-> s:exit_visual_and({-> s:git_file_commits()})}},
+    \ {'key': 'b', 'label': '[b] 当前行 Git Blame    (浮窗详情)     <Space>gb', 'fn': {-> s:exit_visual_and({-> s:git_blame_line()})}},
+    \ {'key': 'n', 'label': '[n] 跳到下一处本地修改  (同 ]c)        <Space>gn', 'fn': {-> s:exit_visual_and({-> execute('silent! GitGutterNextHunk')})}},
+    \ {'key': 'p', 'label': '[p] 跳到上一处本地修改  (同 [c)        <Space>gp', 'fn': {-> s:exit_visual_and({-> execute('silent! GitGutterPrevHunk')})}},
+    \ {'key': 'd', 'label': '[d] 跳转到符号声明      (LSP)          <Space>gd', 'fn': {-> s:exit_visual_and({-> s:run_lsp_cmd('LspDeclaration')})}},
+    \ ]
+  call s:open_key_menu(' 🌿 Git 追溯与声明 [<Space>g]（Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_call(mode) abort
+  let l:m = a:mode
+  let l:Back = {-> s:space_menu_root(l:m)}
+  let l:entries = [
+    \ {'key': 'i', 'label': '[i] 上游调用链：谁调了它 (Incoming)    <Space>ci', 'fn': {-> s:exit_visual_and({-> s:lsp_fzf_call_hierarchy('incoming')})}},
+    \ {'key': 'g', 'label': '[g] 下游调用链：它调了谁 (Outgoing)    <Space>cg', 'fn': {-> s:exit_visual_and({-> s:lsp_fzf_call_hierarchy('outgoing')})}},
+    \ {'key': 't', 'label': '[t] 逐层展开多层调用树   (Quickfix)    <Space>ct', 'fn': {-> s:exit_visual_and({-> s:run_lsp_cmd('LspAddTreeCallHierarchyIncoming')})}},
+    \ {'key': 'a', 'label': '[a] LSP 代码修复 / 导入  (CodeAction)  <Space>ca', 'fn': {-> s:run_lsp_cmd('LspCodeAction')}},
+    \ {'key': 'o', 'label': '[o] 打开底部 Quickfix    (:copen)      <Space>co', 'fn': {-> s:exit_visual_and({-> execute('copen')})}},
+    \ {'key': 'c', 'label': '[c] 关闭底部 Quickfix    (:cclose)     <Space>cc', 'fn': {-> s:exit_visual_and({-> execute('cclose')})}},
+    \ ]
+  call s:open_key_menu(' 🔗 调用链与代码操作 [<Space>c]（Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_hunk() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'k', 'alt': 'o', 'label': '[k] 打开完整快捷键手册 (:help myvim)   <Space>hk', 'fn': {-> execute('help myvim')}},
+    \ {'key': 'r',             'label': '[r] 打开详细 README    (:Readme)       <Space>hr', 'fn': {-> s:open_readme()}},
+    \ {'key': '',              'label': '────────────────────────────────────────────────', 'fn': v:null},
+    \ {'key': 'p',             'label': '[p] 浮窗预览当前修改块 diff            <Space>hp', 'fn': {-> execute('silent! GitGutterPreviewHunk')}},
+    \ {'key': 'u',             'label': '[u] 一键回滚当前修改块 (Undo Hunk)     <Space>hu', 'fn': {-> execute('silent! GitGutterUndoHunk')}},
+    \ {'key': 's',             'label': '[s] 暂存当前修改块     (Stage Hunk)    <Space>hs', 'fn': {-> execute('silent! GitGutterStageHunk')}},
+    \ ]
+  call s:open_key_menu(' 🩹 帮助手册与 Git 修改块 [<Space>h]（↑/↓ 或鼠标点选 | Backspace 返回） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_nav() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'd', 'label': '[d] 跳转到定义          (LSP Definition)     gd',   'fn': {-> s:ctx_goto_def()}},
+    \ {'key': 'g', 'label': '[g] 跳转到声明          (LSP Declaration)    <Space>gd', 'fn': {-> s:run_lsp_cmd('LspDeclaration')}},
+    \ {'key': 'r', 'label': '[r] 查找所有引用/调用处 (FZF + 代码预览)     gr',   'fn': {-> s:lsp_fzf_location('references', 'References (调用路径)')}},
+    \ {'key': 'i', 'label': '[i] 查找接口具体实现    (FZF + 代码预览)     gi',   'fn': {-> s:lsp_fzf_location('implementation', 'Implementations (具体实现)')}},
+    \ {'key': 'y', 'label': '[y] 跳转到类型定义      (Type Definition)    gy',   'fn': {-> s:run_lsp_plug('lsp-type-definition')}},
+    \ {'key': 'h', 'label': '[h] 悬浮查看文档与签名  (Hover)              gh',   'fn': {-> s:run_lsp_plug('lsp-hover')}},
+    \ {'key': 'n', 'label': '[n] 跳到下一个报错/警告 (Next Diagnostic)    ]g',   'fn': {-> s:run_lsp_plug('lsp-next-diagnostic')}},
+    \ {'key': 'p', 'label': '[p] 跳到上一个报错/警告 (Prev Diagnostic)    [g',   'fn': {-> s:run_lsp_plug('lsp-previous-diagnostic')}},
+    \ ]
+  call s:open_key_menu(' 🧭 代码导航与报错跳转 [<Space>n]（Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_toggle() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'f', 'label': '[f] 开关左侧文件树      (以工作目录为根)     F9',        'fn': {-> execute('Fern . -drawer -toggle')}},
+    \ {'key': 'e', 'label': '[e] 文件树定位当前文件  (展开到当前文件)     <Space>e',  'fn': {-> execute('Fern %:h -drawer -reveal=%')}},
+    \ {'key': 'b', 'label': '[b] 开关右侧函数/类大纲 (Tagbar)             F8',        'fn': {-> execute('TagbarToggle')}},
+    \ {'key': 'n', 'label': '[n] 开关左侧代码行号    (:set number!)       <Space>tn', 'fn': {-> execute('set number!')}},
+    \ {'key': 'u', 'label': '[u] 强制刷新项目 ctags  (:GutentagsUpdate)   <Space>tu', 'fn': {-> execute('silent! GutentagsUpdate')}},
+    \ ]
+  call s:open_key_menu(' 🗂️ 侧边栏与视图开关 [<Space>t]（Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:all_commands_palette(mode) abort
+  let l:m = a:mode
+  let l:cmds = [
+    \ ['<Space>ap', 'AI 方案评估（只读评估风险与改造方案）',           {-> herdr_ai#plan(l:m, 0)}],
+    \ ['<Space>ae', 'AI 方案评估（弹窗选择模型）',                     {-> herdr_ai#plan(l:m, 1)}],
+    \ ['<Space>am', 'AI 加入待评估暂存篮（静默标记多处代码）',         {-> herdr_ai#mark_context(l:m)}],
+    \ ['<Space>ab', 'AI 查看 / 清空评估暂存篮',                        {-> s:exit_visual_and({-> herdr_ai#manage_marks()})}],
+    \ ['<Space>as', 'AI 发送当前/暂存篮代码位置到旁边 Agent 输入框',   {-> herdr_ai#send_to_agent(l:m, 0)}],
+    \ ['<Space>at', 'AI 选目标终端窗口发送代码位置',                   {-> herdr_ai#send_to_agent(l:m, 1)}],
+    \ ['<Space>aq', 'AI 自由提问当前项目（总结并列出涉及代码）',       {-> herdr_ai#ask_question(l:m, 0)}],
+    \ ['<Space>ao', 'AI 自由提问当前项目（弹窗选择模型）',             {-> herdr_ai#ask_question(l:m, 1)}],
+    \ ['<Space>aa', 'AI 深入分析当前方法（默认模型）',                 {-> s:exit_visual_and({-> herdr_ai#ask(l:m, 0)})}],
+    \ ['<Space>ai', 'AI 深入分析当前方法（弹窗选择模型）',             {-> s:exit_visual_and({-> herdr_ai#ask(l:m, 1)})}],
+    \ ['<Space>ah', 'AI 浏览当前项目 (.vim-ai) 评估与诊断历史',        {-> s:exit_visual_and({-> herdr_ai#browse_history()})}],
+    \ ['<Space>ff', '搜索：按文件名模糊查找 (:Files)',                 {-> s:exit_visual_and({-> execute('Files')})}],
+    \ ['<Space>fp', '搜索：多项目仓库一键切换（最近访问置顶）',        {-> s:exit_visual_and({-> s:switch_project()})}],
+    \ ['<Space>fg', '搜索：全项目全文搜索 (ripgrep)',                  (l:m ==# 'v' ? {-> s:rg_visual()} : {-> s:rg_project()})],
+    \ ['<Space>fb', '搜索：已打开的 Buffer 列表 (:Buffers)',           {-> s:exit_visual_and({-> execute('Buffers')})}],
+    \ ['<Space>fh', '搜索：最近打开的文件历史 (:History)',             {-> s:exit_visual_and({-> execute('History')})}],
+    \ ['<Space>fl', '搜索：当前文件内行搜索 (:Lines)',                 {-> s:exit_visual_and({-> execute('Lines')})}],
+    \ ['<Space>ft', '搜索：当前文件 ctags 函数/符号 (:BTags)',         {-> s:exit_visual_and({-> execute('BTags')})}],
+    \ ['<Space>fs', '搜索：全项目 ctags 函数/符号 (:Tags)',            {-> s:exit_visual_and({-> execute('Tags')})}],
+    \ ['<Space>fw', '搜索：当前窗口列表 (:Windows)',                   {-> s:exit_visual_and({-> execute('Windows')})}],
+    \ ['gd',        'LSP：跳转到定义 (Go to Definition)',              {-> s:exit_visual_and({-> s:ctx_goto_def()})}],
+    \ ['<Space>gd', 'LSP：跳转到声明 (Go to Declaration)',             {-> s:exit_visual_and({-> s:run_lsp_cmd('LspDeclaration')})}],
+    \ ['gr',        'LSP：查找所有引用与调用路径 (FZF 预览)',          {-> s:exit_visual_and({-> s:lsp_fzf_location('references', 'References (调用路径)')})}],
+    \ ['gi',        'LSP：查找接口具体实现 (FZF 预览)',                {-> s:exit_visual_and({-> s:lsp_fzf_location('implementation', 'Implementations (具体实现)')})}],
+    \ ['gy',        'LSP：跳转到类型定义 (Type Definition)',           {-> s:exit_visual_and({-> s:run_lsp_plug('lsp-type-definition')})}],
+    \ ['gh',        'LSP：悬浮查看函数文档与签名 (Hover)',             {-> s:exit_visual_and({-> s:run_lsp_plug('lsp-hover')})}],
+    \ ['<Space>ci', 'LSP：上游调用链（谁调用了当前方法）',             {-> s:exit_visual_and({-> s:lsp_fzf_call_hierarchy('incoming')})}],
+    \ ['<Space>cg', 'LSP：下游调用链（当前方法调用了谁）',             {-> s:exit_visual_and({-> s:lsp_fzf_call_hierarchy('outgoing')})}],
+    \ ['<Space>ct', 'LSP：在底部展开多层调用树',                       {-> s:exit_visual_and({-> s:run_lsp_cmd('LspAddTreeCallHierarchyIncoming')})}],
+    \ ['<Space>ca', 'LSP：代码操作 / 自动导入 (Code Action)',          {-> s:run_lsp_cmd('LspCodeAction')}],
+    \ ['<Space>rn', 'LSP：跨文件重命名当前符号 (Rename)',              {-> s:exit_visual_and({-> s:run_lsp_cmd('LspRename')})}],
+    \ ['<Space>lf', 'LSP：格式化当前文件 (Format)',                    {-> s:exit_visual_and({-> s:run_lsp_cmd('LspDocumentFormat')})}],
+    \ ['<Space>d',  'LSP：当前文件符号列表 (Document Symbol)',         {-> s:exit_visual_and({-> s:run_lsp_cmd('LspDocumentSymbol')})}],
+    \ ['<Space>s',  'LSP：全项目符号搜索 (Workspace Symbol)',          {-> s:exit_visual_and({-> s:run_lsp_cmd('LspWorkspaceSymbol')})}],
+    \ ['<Space>pd', 'LSP：浮动预览定义（不离开当前行）',               {-> s:exit_visual_and({-> s:run_lsp_cmd('LspPeekDefinition')})}],
+    \ ['<Space>pr', 'LSP：浮动预览引用（不离开当前行）',               {-> s:exit_visual_and({-> s:run_lsp_plug('lsp-peek-references')})}],
+    \ [']g / [g',   'LSP：跳到下一个报错/警告 (Next Diagnostic)',      {-> s:exit_visual_and({-> s:run_lsp_plug('lsp-next-diagnostic')})}],
+    \ ['<Space>gc', 'Git：当前文件历次提交历史与 diff 预览',           {-> s:exit_visual_and({-> s:git_file_commits()})}],
+    \ ['<Space>gb', 'Git：浮窗显示当前行 Git Blame（作者与提交说明）', {-> s:exit_visual_and({-> s:git_blame_line()})}],
+    \ [']c / <Space>gn', 'Git：跳到下一处本地修改块 (Next Hunk)',      {-> s:exit_visual_and({-> execute('silent! GitGutterNextHunk')})}],
+    \ ['[c / <Space>gp', 'Git：跳到上一处本地修改块 (Prev Hunk)',      {-> s:exit_visual_and({-> execute('silent! GitGutterPrevHunk')})}],
+    \ ['<Space>hp', 'Git：浮窗预览当前修改块 diff',                    {-> s:exit_visual_and({-> execute('silent! GitGutterPreviewHunk')})}],
+    \ ['<Space>hu', 'Git：一键回滚当前修改块 (Undo Hunk)',             {-> s:exit_visual_and({-> execute('silent! GitGutterUndoHunk')})}],
+    \ ['<Space>hs', 'Git：暂存当前修改块 (Stage Hunk)',                {-> s:exit_visual_and({-> execute('silent! GitGutterStageHunk')})}],
+    \ ['F9 / <Space>tf', '视图：开关左侧 fern 文件树',                 {-> s:exit_visual_and({-> execute('Fern . -drawer -toggle')})}],
+    \ ['<Space>e',  '视图：在左侧文件树定位当前文件',                  {-> s:exit_visual_and({-> execute('Fern %:h -drawer -reveal=%')})}],
+    \ ['F8 / <Space>tb', '视图：开关右侧 tagbar 函数/类大纲',          {-> s:exit_visual_and({-> execute('TagbarToggle')})}],
+    \ ['<Space>tn', '视图：开关左侧行号显示 (:set number!)',           {-> s:exit_visual_and({-> execute('set number!')})}],
+    \ ['<Space>co', '窗口：打开底部 Quickfix 列表 (:copen)',           {-> s:exit_visual_and({-> execute('copen')})}],
+    \ ['<Space>cc', '窗口：关闭底部 Quickfix 列表 (:cclose)',          {-> s:exit_visual_and({-> execute('cclose')})}],
+    \ ['<Space>hk', '帮助：打开快捷键速查手册 (:help myvim)',          {-> s:exit_visual_and({-> execute('help myvim')})}],
+    \ ['<Space>hr', '帮助：在只读分屏打开完整 README 文档',            {-> s:exit_visual_and({-> s:open_readme()})}],
+    \ ['<Space>w',  '文件：保存当前文件 (:w)',                         {-> s:exit_visual_and({-> execute('write')})}],
+    \ ['<Space>q',  '文件：退出当前窗口 (:q)',                         {-> s:exit_visual_and({-> execute('quit')})}],
+    \ ]
+  let l:src = []
+  let l:fn_map = {}
+  for l:i in range(len(l:cmds))
+    let [l:k, l:desc, l:Fn] = l:cmds[l:i]
+    let l:id = string(l:i)
+    let l:fn_map[l:id] = l:Fn
+    call add(l:src, printf("%s\t\x1b[33m%-16s\x1b[0m %s", l:id, l:k, l:desc))
+  endfor
+  let l:spec = {
+    \ 'source': l:src,
+    \ 'sink': {line -> timer_start(0, {-> l:fn_map[split(line, "\t")[0]]()})},
+    \ 'options': [
+    \   '--ansi',
+    \   '-d', "\t",
+    \   '--with-nth', '2..',
+    \   '--tiebreak=index',
+    \   '--prompt', '全部命令总表 (搜中文或按键，Enter 直接执行)> ',
+    \ ],
+    \ }
+  call fzf#run(fzf#wrap('all_commands_palette', l:spec, 0))
+endfunction
+
+function! s:space_menu_peek() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'd', 'label': '[d] 浮动预览定义 (不离开当前行)        <Space>pd', 'fn': {-> s:run_lsp_cmd('LspPeekDefinition')}},
+    \ {'key': 'r', 'label': '[r] 浮动预览引用 (不离开当前行)        <Space>pr', 'fn': {-> s:run_lsp_plug('lsp-peek-references')}},
+    \ ]
+  call s:open_key_menu(' 👁️ LSP 浮动预览 [<Space>p]（Backspace 返回上级） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_rename() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'n', 'label': '[n] 跨文件重命名当前符号 (LspRename)   <Space>rn', 'fn': {-> s:run_lsp_cmd('LspRename')}},
+    \ ]
+  call s:open_key_menu(' ✏️ 重命名 [<Space>r]（按 n 执行 | Backspace 返回） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_format() abort
+  let l:Back = {-> s:space_menu_root('n')}
+  let l:entries = [
+    \ {'key': 'f', 'label': '[f] 格式化当前代码文件   (LspFormat)   <Space>lf', 'fn': {-> s:run_lsp_cmd('LspDocumentFormat')}},
+    \ ]
+  call s:open_key_menu(' 🧹 格式化 [<Space>l]（按 f 执行 | Backspace 返回） ', l:entries, l:Back)
+endfunction
+
+function! s:space_menu_root(mode) abort
+  let l:m = a:mode
+  let l:marks_cnt = len(get(g:, 'herdr_ai_marks', []))
+  let l:m_badge = l:marks_cnt > 0 ? printf(' (暂存篮:%d)', l:marks_cnt) : ''
+
+  if l:m ==# 'v'
+    let l:entries = [
+      \ {'key': '/', 'sub': 0, 'label': '[/] 📋 展开全部命令总表 (搜中文/按键执行) <Space>/', 'fn': {-> s:all_commands_palette('v')}},
+      \ {'key': 'a', 'sub': 1, 'label': '[a] +AI 评估 / 分析 / 标记 / 发送 ▸' . l:m_badge,    'fn': {-> herdr_ai#open_menu('v', {-> s:space_menu_root('v')})}},
+      \ {'key': 'f', 'sub': 1, 'label': '[f] +搜索选中文字 / 切换项目      ▸',                'fn': {-> s:space_menu_find('v')}},
+      \ {'key': 'g', 'sub': 1, 'label': '[g] +Git 历史 / Blame             ▸',                'fn': {-> s:space_menu_git('v')}},
+      \ {'key': 'c', 'sub': 1, 'label': '[c] +LSP 代码修复 (Code Action)   ▸',                'fn': {-> s:space_menu_call('v')}},
+      \ ]
+    call s:open_key_menu(' ⌨️ <Space> 选中菜单（直接按字母 或 j/k+Enter，Esc 取消） ', l:entries)
+    return
+  endif
+
+  let l:entries = [
+    \ {'key': '/', 'sub': 0, 'label': '[/] 📋 平铺展开全部命令总表（可搜中文）  <Space>/', 'fn': {-> s:all_commands_palette('n')}},
+    \ {'key': '',  'sub': 0, 'label': '──────────────────────────────────────────────────', 'fn': v:null},
+    \ {'key': 'a', 'sub': 1, 'label': '[a] +AI 评估 / 实施 / 问答 / 联动      ▸' . l:m_badge, 'fn': {-> herdr_ai#open_menu('n', {-> s:space_menu_root('n')})}},
+    \ {'key': 'f', 'sub': 1, 'label': '[f] +搜索 / 找文件 / 切换项目          ▸',           'fn': {-> s:space_menu_find('n')}},
+    \ {'key': 'n', 'sub': 1, 'label': '[n] +LSP 导航 (定义gd/引用gr/实现gi)   ▸',           'fn': {-> s:space_menu_nav()}},
+    \ {'key': 'g', 'sub': 1, 'label': '[g] +Git 提交历史 / Blame / 改动跳转   ▸',           'fn': {-> s:space_menu_git('n')}},
+    \ {'key': 'c', 'sub': 1, 'label': '[c] +调用链 / 代码修复 / Quickfix      ▸',           'fn': {-> s:space_menu_call('n')}},
+    \ {'key': 'h', 'sub': 1, 'label': '[h] +快捷键手册(<Space>hk) / Git块操作 ▸',           'fn': {-> s:space_menu_hunk()}},
+    \ {'key': 't', 'sub': 1, 'label': '[t] +侧边栏开关 (文件树F9 / 大纲F8)    ▸',           'fn': {-> s:space_menu_toggle()}},
+    \ {'key': 'p', 'sub': 1, 'label': '[p] +LSP 浮动预览定义与引用            ▸',           'fn': {-> s:space_menu_peek()}},
+    \ {'key': '',  'sub': 0, 'label': '──────────────────────────────────────────────────', 'fn': v:null},
+    \ {'key': 'e', 'sub': 0, 'label': '[e]  在左侧文件树定位当前文件             <Space>e',  'fn': {-> execute('Fern %:h -drawer -reveal=%')}},
+    \ {'key': 'd', 'sub': 0, 'label': '[d]  当前文件函数/符号列表 (LSP)          <Space>d',  'fn': {-> s:run_lsp_cmd('LspDocumentSymbol')}},
+    \ {'key': 's', 'sub': 0, 'label': '[s]  全项目 LSP 符号搜索                  <Space>s',  'fn': {-> s:run_lsp_cmd('LspWorkspaceSymbol')}},
+    \ {'key': 'r', 'sub': 1, 'label': '[r] +跨文件重命名符号 (<Space>rn)      ▸',           'fn': {-> s:space_menu_rename()}},
+    \ {'key': 'l', 'sub': 1, 'label': '[l] +格式化当前文件   (<Space>lf)      ▸',           'fn': {-> s:space_menu_format()}},
+    \ {'key': 'w', 'sub': 0, 'label': '[w]  保存当前文件 (:w)                    <Space>w',  'fn': {-> execute('write')}},
+    \ {'key': 'q', 'sub': 0, 'label': '[q]  退出当前窗口 (:q)                    <Space>q',  'fn': {-> execute('quit')}},
+    \ ]
+  call s:open_key_menu(' ⌨️ <Space> 主菜单（按字母进子菜单 | 按 / 看平铺全表 | Esc 取消） ', l:entries)
+endfunction
+
+" 清理旧会话 :source ~/.vimrc 时可能残留的旧 <leader>* 映射，避免阻塞单键 <Space>
+for s:old_k in ['a','aa','ab','ae','ah','ai','ak','am','ao','ap','aq','as','at','aM','aP','aQ','aS',
+      \ 'ca','cc','cg','ci','co','ct','d','e','fb','ff','fg','fh','fl','fp','fs','ft','fT','fw',
+      \ 'gb','gc','gd','hk','ho','hp','hs','hu','lf','pd','pr','q','rn','s','w','?']
+  execute 'silent! nunmap <leader>' . s:old_k
+  execute 'silent! xunmap <leader>' . s:old_k
+  execute 'silent! vunmap <leader>' . s:old_k
+endfor
+unlet! s:old_k
+
+nnoremap <silent> <Space> <Cmd>call <SID>space_menu_root('n')<CR>
+xnoremap <silent> <Space> <Cmd>call <SID>space_menu_root('v')<CR>
+command! Commands call <SID>all_commands_palette('n')
 
 " 终端里用鼠标滚动
 set ttymouse=sgr
@@ -1180,7 +1468,9 @@ if has('menu')
   vnoremenu <silent> 10.30  PopUp.粘贴替换选中\ \ (Paste)     :<C-u>call <SID>ctx_paste('v')<CR>
   vnoremenu          10.40  PopUp.-sep1-                     :
   vnoremenu <silent> 10.50  PopUp.全文搜索选中\ \ (Space+fg)  :<C-u>call <SID>rg_visual()<CR>
+  vnoremenu <silent> 10.53  PopUp.标记待评估篮\ \ (Space+am)  :<C-u>call herdr_ai#mark_context('v')<CR>
   vnoremenu <silent> 10.55  PopUp.发送到\ Agent\ (Space+as)    :<C-u>call herdr_ai#send_to_agent('v', 0)<CR>
+  vnoremenu <silent> 10.58  PopUp.AI\ 方案评估\ \ \ (Space+ap) :<C-u>call herdr_ai#plan('v', 0)<CR>
   vnoremenu <silent> 10.60  PopUp.AI\ 分析选中\ \ \ (Space+aa) :<C-u>call herdr_ai#ask('v', 0)<CR>
   vnoremenu <silent> 10.70  PopUp.AI\ 选模型分析\ (Space+ai)  :<C-u>call herdr_ai#ask('v', 1)<CR>
 
@@ -1193,7 +1483,9 @@ if has('menu')
   nnoremenu <silent> 10.70  PopUp.查找接口实现\ \ (gi)          :call <SID>lsp_fzf_location('implementation', 'Implementations (具体实现)')<CR>
   nnoremenu <silent> 10.80  PopUp.全文搜索当前词\ (Space+fg)    :call <SID>ctx_rg_cword()<CR>
   nnoremenu          10.90  PopUp.-sep2-                       :
+  nnoremenu <silent> 10.93  PopUp.标记待评估篮\ \ \ (Space+am)   :call herdr_ai#mark_context('n')<CR>
   nnoremenu <silent> 10.95  PopUp.发送到\ Agent\ \ \ (Space+as)   :call herdr_ai#send_to_agent('n', 0)<CR>
+  nnoremenu <silent> 10.98  PopUp.AI\ 方案评估\ \ \ \ (Space+ap)   :call herdr_ai#plan('n', 0)<CR>
   nnoremenu <silent> 10.100 PopUp.AI\ 分析方法\ \ \ (Space+aa)   :call herdr_ai#ask('n', 0)<CR>
   nnoremenu <silent> 10.105 PopUp.Git\ Blame\ 当前行\ (Space+gb)  :call <SID>git_blame_line()<CR>
   nnoremenu <silent> 10.110 PopUp.复制路径与行号\ (Path)        :call <SID>ctx_copy_path()<CR>
@@ -1283,13 +1575,17 @@ if !has('gui_running') && exists('*popup_menu')
       endif
       call s:rg_visual()
     elseif a:result == 6
-      call herdr_ai#send_to_agent('v', 0)
+      call herdr_ai#mark_context('v')
     elseif a:result == 7
+      call herdr_ai#send_to_agent('v', 0)
+    elseif a:result == 8
+      call herdr_ai#plan('v', 0)
+    elseif a:result == 9
       if mode() =~# "[vV\<C-v>]"
         silent execute "normal! \<Esc>"
       endif
       call herdr_ai#ask('v', 0)
-    elseif a:result == 8
+    elseif a:result == 10
       if mode() =~# "[vV\<C-v>]"
         silent execute "normal! \<Esc>"
       endif
@@ -1304,7 +1600,9 @@ if !has('gui_running') && exists('*popup_menu')
       \ '粘贴替换选中  (Paste)',
       \ '──────────────────────────',
       \ '全文搜索选中  (Space+fg)',
+      \ '标记待评估篮  (Space+am)',
       \ '发送到 Agent  (Space+as)',
+      \ 'AI 方案评估   (Space+ap)',
       \ 'AI 分析选中   (Space+aa)',
       \ 'AI 选模型分析 (Space+ai)',
       \ ], s:ctx_popup_opts(function('s:ctx_visual_popup_cb')))

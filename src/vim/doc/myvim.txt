@@ -11,8 +11,9 @@
   6. Herdr 终端增强（Open in Vim / Search in Vim）.. |myvim-herdr|
   7. 维护、插件与排错指南 .......................... |myvim-maint|
 
-  提示：在帮助窗口中按 `q` 可直接关闭窗口；也可随时执行 `:Keys`、`:MyHelp`、
-        `:Readme` 或按 `<Space>?` 打开本手册。
+  提示：在帮助窗口中按 `q` 可直接关闭窗口；在编辑器任意位置单按 `<Space>` 即可弹出
+        分级命令菜单，按 `<Space>/` 可平铺展开并模糊搜索全部快捷键直接执行；
+        也可随时执行 `:Keys`、`:MyHelp`、`:Readme` 或按 `<Space>hk` 打开本手册。
 
 ==============================================================================
 1. 核心快捷键一屏速查                                       *myvim-cheatsheet*
@@ -29,14 +30,14 @@
 
   【LSP 代码导航與调用链】
   gd                         跳转到定义 (Definition)
-  gD                         跳转到声明 (Declaration)
+  <Space>gd                  跳转到声明 (Declaration)
   gr                         所有调用路径/引用列表（FZF 弹窗 + 右侧代码预览 + 外层方法名）
   gi                         所有接口/抽象方法的具体实现列表（FZF 弹窗 + 右侧代码预览）
   <Space>ci                  上游调用链 Incoming Calls：谁调用了当前方法（FZF + 预览）
   <Space>cg                  下游调用链 Outgoing Calls：当前方法调用了谁（FZF + 预览）
   <Space>ct                  在底部 quickfix 逐层向上展开多层调用树
   gy                         跳转到类型定义 (Type Definition)
-  K 或 Ctrl-k                悬浮查看文档 / 函数签名
+  gh 或 Ctrl-k               悬浮查看文档 / 函数签名
   Ctrl-o / Ctrl-i            跳转后返回上一位置 / 前进到下一位置
   <Space>rn                  跨文件重命名符号 (Rename)
   <Space>ca                  代码操作 (Code Action / 自动导入 / Quick Fix)
@@ -53,7 +54,7 @@
   <Space>fb                  已打开的 Buffer 列表
   <Space>fh                  最近打开的文件历史
   <Space>fl                  当前文件内行搜索
-  <Space>ft / <Space>fT      当前文件 / 全项目 ctags 符号搜索
+  <Space>ft / <Space>fs      当前文件 / 全项目 ctags 符号搜索
   <Space>fw                  当前窗口列表
 
   【Git 阅读与追溯 (vim-gitgutter + FZF 历史 + 浮窗 Blame)】
@@ -63,20 +64,28 @@
   <Space>gc                  FZF 浏览当前文件历次 Git 提交（右侧实时预览每次 diff）
   <Space>gb                  浮窗显示当前行的 Git Blame（作者、时间与完整提交说明）
 
-  【AI Agent 代码分析、追问与双向联动 (agy / claude / codex / Herdr 窗口)】
-  <Space>as (Normal/Visual)  将当前行或选中行 `@path:line` 送入旁边 Agent 输入框并聚焦
-  <Space>aS (Normal/Visual)  弹窗选择目标 Agent 窗口并送入 `@path:line`
+  【AI Agent 方案评估、实施回滚、代码分析与双向联动（按 <Space>a 弹出命令提示菜单）】
+  <Space>a (Normal/Visual)   立即弹出 AI 命令菜单（可 j/k+Enter 或鼠标点选，也可直接按下面字母）
+  <Space>ap / :AIPlan [诉求] 对当前完整函数（及暂存篮）做只读方案评估（回车默认评风险/重构）
+  <Space>ae                  输入评估诉求并弹窗选择 AI Agent 生成评估方案
+  <Space>am (Normal/Visual)  静默将当前完整函数或选区加入「评估暂存篮」（不切走焦点）
+  <Space>ab / :AIMarks       预览或清空评估暂存篮中的多处代码标记
+  <Space>as (Normal/Visual)  将暂存篮全部代码（或当前行/选中行）送入旁边 Agent 输入框并聚焦
+  <Space>at (Normal/Visual)  弹窗选择目标 Agent 窗口并送入代码位置引用
   <Space>aa                  用默认 AI (agy) 分析方法（若已有本地记录则弹窗选历史/重诊）
   <Space>ai                  弹窗选择 AI 分析方法（若已有本地记录则弹窗选历史/重诊）
   <Space>aq / :AIAsk [问题]  输入自由问题询问当前项目（总结后列出涉及代码，按 f 选代码跳转）
-  <Space>aQ                  输入自由问题并弹窗选择 AI Agent（agy/claude/codex/Herdr 窗口）
-  <Space>ah / :AIHistory     浏览并预览当前项目 (.vim-ai/) 所有已保存的诊断历史
-  f / <Space>af (AI Tab 内)  弹出 FZF 列表预览并跳转到回答中涉及的代码文件与行号
-  1 ~ 9 (AI Tab 内)          一键选中模型返回的第 N 个快捷选项并发送追问
+  <Space>ao                  输入自由问题并弹窗选择 AI Agent（agy/claude/codex/Herdr 窗口）
+  <Space>ah / :AIHistory     浏览并预览当前项目 (.vim-ai/) 所有已保存的评估与诊断历史
+  x / <Space>ax (AI Tab 内)  确认评估方案后在后台直接实施（自动打安全快照 + 热刷新源码）
+  s / <Space>aw (AI Tab 内)  将评估方案文档投递到旁边的 Herdr Agent 终端窗口交互式实施
+  u / <Space>au (AI Tab 内)  一键无损回滚上一轮 AI 实施改动（完整保留你原本的本地修改）
+  f / <Space>af (AI Tab 内)  弹出 FZF 列表预览并跳转到回答/实施涉及的代码文件与行号
+  1 ~ 9 (AI Tab 内)          一键选中模型返回的第 N 个快捷选项/方案分支并追问确认
   o (AI Tab 内)              弹出 FZF 选项菜单（支持 Tab 多选合并发送）
   Enter (AI Tab 内)          在代码行/file:line 直接跳源码；在选项行按回车直接追问
-  a / <Space>ar (AI Tab 内)  自由输入追问内容（自动延续会话并同步追加到本地历史）
-  R (AI Tab 内)              对当前方法/问题发起重新诊断
+  a / <Space>ar (AI Tab 内)  自由输入追问/微调约束（自动延续会话并同步追加到本地历史）
+  r / <Space>ad (AI Tab 内)  对当前方法/问题/评估发起重评
   q (AI Tab 内)              关闭当前 AI 分析 Tab
 
   【侧边栏 / 快速跳转 / 常用操作】
@@ -86,7 +95,8 @@
   s + 两个字符 / S + 两字符  向后 / 向前两键精准跳转 (vim-sneak)，`;` / `,` 翻页
   <Space>w / <Space>q        快速保存 (`:w`) / 退出 (`:q`)
   <Space>co / <Space>cc      打开 / 关闭底部 quickfix 列表
-  <Space>?                   打开本快捷键速查帮助（按 `q` 关闭）
+  <Space>/ / :Commands       平铺展开全部快捷键总表（搜中文或按键回车即执行）
+  <Space>hk / <Space>hr      打开本快捷键速查帮助 / 在只读分屏打开完整 README
 
 ==============================================================================
 2. LSP 代码导航与调用路径                                         *myvim-lsp*
@@ -96,7 +106,7 @@
   按键          功能说明 ~
   ----------------------------------------------------------------------------
   `gd`          转到定义（go to definition）
-  `gD`          转到声明（declaration）
+  `<leader>gd`  转到声明（declaration）
   `gr`          所有调用路径 / 引用列表（FZF 弹窗 + 右侧代码预览 + 自动标注
                 外层调用方法名 `[CallerFunc]`，按 `Enter` 直接跳转）
   `gi`          接口/抽象方法的所有具体实现列表（FZF 弹窗 + 右侧代码预览，
@@ -107,7 +117,7 @@
   `<leader>ct`  多层调用树展开：在底部 quickfix 窗口逐层向上追加调用链树
                 （`:LspAddTreeCallHierarchyIncoming`）
   `gy`          转到类型定义
-  `K` / `<C-k>` 悬浮显示文档 / 类型信息
+  `gh` / `<C-k>` 悬浮显示文档 / 类型信息
   `<leader>rn`  重命名符号（跨文件）
   `<leader>ca`  代码操作（quick fix / 自动导入等）
   `<leader>d`   当前文件符号列表（跳到函数/类）
@@ -134,7 +144,7 @@
   `<leader>fh`            最近打开的文件历史
   `<leader>fl`            当前文件内的行搜索
   `<leader>ft`            当前文件的函数/符号（基于 tags）
-  `<leader>fT`            全项目函数/符号（基于 tags）
+  `<leader>fs`            全项目函数/符号（基于 tags）
   `<leader>fw`            窗口列表
 
   fzf 窗口内按键：`Ctrl-/` 切换预览，`Enter` 打开，`Ctrl-c` / `Esc` 取消。
